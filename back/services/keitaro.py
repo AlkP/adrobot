@@ -111,5 +111,68 @@ class KeitaroService:
         if keys:
             self.redis.delete(*keys)
 
+    # --- Универсальный HTTP-метод для POST / PUT / DELETE / GET без кэша ---
+
+    def _send_request(
+        self,
+        method: str,
+        endpoint: str,
+        params: dict[str, Any] | None = None,
+        json_data: dict[str, Any] | None = None,
+    ) -> Any:
+        url = f"{self.base_url}{endpoint}"
+        headers = {"Api-Key": self.api_key, "Accept": "application/json"}
+
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                response = client.request(
+                    method=method,
+                    url=url,
+                    headers=headers,
+                    params=params,
+                    json=json_data,
+                )
+                response.raise_for_status()
+                return response.json() if response.content else {"status": "ok"}
+        except httpx.HTTPStatusError as exc:
+            logger.error("Keitaro HTTP %s on %s: %s", exc.response.status_code, endpoint, exc.response.text)
+            raise HTTPException(
+                status_code=exc.response.status_code,
+                detail=f"Ошибка Keitaro: {exc.response.text}",
+            ) from exc
+        except httpx.HTTPError as exc:
+            logger.error("Keitaro connection error on %s: %s", endpoint, exc)
+            raise HTTPException(
+                status_code=502,
+                detail="Внешний сервис Keitaro временно недоступен.",
+            ) from exc
+
+    # --- Публичные методы для кампаний ---
+
+    def get_campaigns(self, offset: int = 0, limit: int = 50) -> list[dict[str, Any]]:
+        data = self._send_request("GET", "/campaigns", params={"offset": offset, "limit": limit})
+        if isinstance(data, list):
+            # Сортируем новые сверху по id (если API не отсортировало само)
+            return sorted(data, key=lambda x: x.get("id", 0), reverse=True)
+        return []
+
+    def get_campaign(self, campaign_id: int) -> dict[str, Any]:
+        return self._send_request("GET", f"/campaigns/{campaign_id}")
+
+    def create_campaign(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._send_request("POST", "/campaigns", json_data=payload)
+
+    def update_campaign(self, campaign_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._send_request("PUT", f"/campaigns/{campaign_id}", json_data=payload)
+
+    def delete_campaign(self, campaign_id: int) -> Any:
+        return self._send_request("DELETE", f"/campaigns/{campaign_id}")
+
+    def enable_campaign(self, campaign_id: int) -> Any:
+        return self._send_request("POST", f"/campaigns/{campaign_id}/enable")
+
+    def disable_campaign(self, campaign_id: int) -> Any:
+        return self._send_request("POST", f"/campaigns/{campaign_id}/disable")
+
 
 keitaro_service = KeitaroService()
