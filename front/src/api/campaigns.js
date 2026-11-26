@@ -21,4 +21,17 @@ export const campaignsApi = {
     enable: (id) => request(`/campaigns/${id}/enable`, { method: 'POST' }),
     disable: (id) => request(`/campaigns/${id}/disable`, { method: 'POST' }),
     sync: () => request('/campaigns/sync', { method: 'POST' }),
+    getStreams: (campaignId) => request(`/campaigns/${campaignId}/streams`),
+    syncStreams: (campaignId) => request(`/campaigns/${campaignId}/streams/sync`, { method: 'POST' }),
+    createStream: (campaignId, name, offerId) =>
+        request(`/campaigns/${campaignId}/streams`, {
+            method: 'POST',
+            body: JSON.stringify({ name, offer_id: Number(offerId) }),
+        }),
+    deleteStream: (streamId) => request(`/streams/${streamId}`, { method: 'DELETE' }),
+    saveStreamOffers: (streamId, offers) =>
+        request(`/streams/${streamId}/offers`, {
+            method: 'PUT',
+            body: JSON.stringify({ offers }),
+        }),
 };

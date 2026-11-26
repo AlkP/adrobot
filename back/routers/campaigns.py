@@ -2,8 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from database import get_db
 from models.campaign import Campaign
+from models.stream import Stream
 from schemas.campaign import CampaignCreate, CampaignOut, CampaignUpdate
 from services.keitaro import keitaro_service
+from routers.streams import sync_streams
 
 router = APIRouter(tags=["Campaigns"])
 
@@ -14,6 +16,7 @@ def get_references():
         "groups": keitaro_service.get_campaign_groups(),
         "traffic_sources": keitaro_service.get_traffic_sources(),
         "domains": keitaro_service.get_domains(),
+        "offers": keitaro_service.get_offers(),
     }
 
 
@@ -34,25 +37,21 @@ def list_campaigns(
 
 @router.post("/campaigns", response_model=CampaignOut)
 def create_campaign(campaign_in: CampaignCreate, db: Session = Depends(get_db)):
-    payload = campaign_in.model_dump(exclude_none=True)
+    kt_payload = campaign_in.model_dump(exclude={"countries", "offer_id"}, exclude_none=True)
 
-    # 1. Создаём в Keitaro
-    kt_data = keitaro_service.create_campaign(payload)
+    # 1. Создаём в Keitaro: кампанию, редирект-поток и поток с оффером
+    kt_camp = keitaro_service.create_campaign(kt_payload)
+    redirect_name = f"Redirect ({', '.join(campaign_in.countries)})"
+    keitaro_service.create_redirect_stream(kt_camp["id"], redirect_name, campaign_in.countries)
+    keitaro_service.create_stream(kt_camp["id"], f"{campaign_in.name} - Main", campaign_in.offer_id)
 
-    # 2. Сохраняем у себя в PostgreSQL
-    db_campaign = Campaign(
-        keitaro_id=kt_data["id"],
-        name=kt_data.get("name", campaign_in.name),
-        alias=kt_data.get("alias"),
-        state=kt_data.get("state", "active"),
-        group_id=kt_data.get("group_id"),
-        traffic_source_id=kt_data.get("traffic_source_id"),
-        domain_id=kt_data.get("domain_id"),
-    )
-    db.add(db_campaign)
-    db.commit()
-    db.refresh(db_campaign)
-    return db_campaign
+    # 2. Подтягиваем свежие данные (кампанию + оба потока) из Keitaro в нашу БД
+    sync_campaigns_from_keitaro(db)
+    db_camp = db.query(Campaign).filter(Campaign.keitaro_id == kt_camp["id"]).first()
+    if db_camp:
+        sync_streams(db_camp.id, db)
+
+    return db_camp
 
 
 @router.get("/campaigns/{campaign_id}", response_model=CampaignOut)

@@ -174,5 +174,62 @@ class KeitaroService:
     def disable_campaign(self, campaign_id: int) -> Any:
         return self._send_request("POST", f"/campaigns/{campaign_id}/disable")
 
+    # --- Публичные методы для потоков (Streams) ---
+
+    def get_campaign_streams(self, keitaro_campaign_id: int) -> list[dict[str, Any]]:
+        data = self._send_request("GET", f"/campaigns/{keitaro_campaign_id}/streams")
+        if isinstance(data, list):
+            return sorted(data, key=lambda x: x.get("position", 0))
+        return []
+
+    def get_stream(self, keitaro_stream_id: int) -> dict[str, Any]:
+        return self._send_request("GET", f"/streams/{keitaro_stream_id}")
+
+    def create_stream(
+        self, keitaro_campaign_id: int, name: str, offer_id: int | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "campaign_id": keitaro_campaign_id,
+            "name": name,
+            "schema": "landings",
+        }
+        if offer_id is not None:
+            payload["offers"] = [
+                {"offer_id": offer_id, "share": 100, "state": "active"}
+            ]
+        return self._send_request("POST", "/streams", json_data=payload)
+
+    def update_stream(self, keitaro_stream_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._send_request("PUT", f"/streams/{keitaro_stream_id}", json_data=payload)
+
+    def delete_stream(self, keitaro_stream_id: int) -> Any:
+        return self._send_request("DELETE", f"/streams/{keitaro_stream_id}")
+
+    def create_redirect_stream(
+        self, keitaro_campaign_id: int, name: str, countries: list[str]
+    ) -> dict[str, Any]:
+        payload = {
+            "campaign_id": keitaro_campaign_id,
+            "name": name,
+            "type": "regular",
+            "state": "active",
+            "schema": "redirect",
+            "action_type": "http",
+            "action_payload": "https://google.com",
+            "collect_clicks": True,
+            "filter_or": True,
+            "offer_selection": "before_click",
+            "filters": [
+                {
+                    "name": "country",
+                    "mode": "accept",
+                    "payload": countries,
+                }
+            ],
+            "offers": [],
+        }
+        return self._send_request("POST", "/streams", json_data=payload)
+
+
 
 keitaro_service = KeitaroService()
