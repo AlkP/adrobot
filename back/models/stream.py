@@ -16,7 +16,6 @@ class Stream(Base):
         "StreamOffer",
         back_populates="stream",
         cascade="all, delete-orphan",
-        order_by="StreamOffer.id",
     )
 
 

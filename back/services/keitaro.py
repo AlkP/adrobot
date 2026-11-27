@@ -202,6 +202,15 @@ class KeitaroService:
     def update_stream(self, keitaro_stream_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         return self._send_request("PUT", f"/streams/{keitaro_stream_id}", json_data=payload)
 
+    def update_stream_offers(
+        self, keitaro_stream_id: int, offers: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        payload = {
+            "schema": "landings",
+            "offers": offers,
+        }
+        return self.update_stream(keitaro_stream_id, payload)
+
     def delete_stream(self, keitaro_stream_id: int) -> Any:
         return self._send_request("DELETE", f"/streams/{keitaro_stream_id}")
 

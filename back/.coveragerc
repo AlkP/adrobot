@@ -1,0 +1,5 @@
+[coverage:run]
+omit =
+    tests/*
+    database.py
+    schemas.py

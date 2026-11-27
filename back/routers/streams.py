@@ -9,6 +9,32 @@ from services.keitaro import keitaro_service
 router = APIRouter(tags=["Streams"])
 
 
+def _recalculate_shares(stream: Stream) -> None:
+    active_offers = [o for o in stream.offers if o.is_active]
+    inactive_offers = [o for o in stream.offers if not o.is_active]
+
+    for o in inactive_offers:
+        o.share = 0
+
+    if not active_offers:
+        return
+
+    pinned = [o for o in active_offers if o.is_pinned]
+    unpinned = [o for o in active_offers if not o.is_pinned]
+
+    sum_pinned = sum(o.share for o in pinned)
+    remaining = max(0, 100 - sum_pinned)
+    n = len(unpinned)
+
+    if n > 0:
+        base = remaining // n
+        rem = remaining % n
+        for i, o in enumerate(unpinned):
+            o.share = (base + rem) if (i == n - 1) else base
+    elif pinned and sum_pinned != 100:
+        pinned[-1].share += (100 - sum_pinned)
+
+
 def _sync_stream_offers(db: Session, db_stream: Stream, kt_offers: list[dict]) -> None:
     kt_map = {o["offer_id"]: o for o in kt_offers if "offer_id" in o}
     existing = {o.offer_id: o for o in db_stream.offers}
@@ -29,6 +55,10 @@ def _sync_stream_offers(db: Session, db_stream: Stream, kt_offers: list[dict]) -
     for offer_id, db_off in existing.items():
         if offer_id not in kt_map:
             db_off.is_active = False
+            db_off.share = 0
+            db_off.is_pinned = False
+
+    _recalculate_shares(db_stream)
 
 
 @router.get("/campaigns/{campaign_id}/streams", response_model=list[StreamOut])
@@ -114,22 +144,48 @@ def update_stream_offers(
     if not stream:
         raise HTTPException(status_code=404, detail="Поток не найден")
 
-    # В Keitaro передаём только активные офферы (поле offers заменяет состав целиком)
+    db.flush()
+    existing = {o.offer_id: o for o in stream.offers}
+    incoming_map = {o.offer_id: o for o in payload.offers}
+
+    for item in payload.offers:
+        is_active = item.is_active
+        is_pinned = item.is_pinned if is_active else False
+        if item.offer_id in existing:
+            db_off = existing[item.offer_id]
+            db_off.is_active = is_active
+            db_off.is_pinned = is_pinned
+            if is_active and is_pinned:
+                db_off.share = item.share
+            elif not is_active:
+                db_off.share = 0
+        else:
+            db_off = StreamOffer(
+                stream_id=stream.id,
+                offer_id=item.offer_id,
+                share=item.share if is_pinned else 0,
+                is_active=is_active,
+                is_pinned=is_pinned,
+            )
+            db.add(db_off)
+            existing[item.offer_id] = db_off
+
+    for offer_id, db_off in existing.items():
+        if offer_id not in incoming_map:
+            db_off.is_active = False
+            db_off.share = 0
+            db_off.is_pinned = False
+
+    db.flush()
+    db.refresh(stream)
+    _recalculate_shares(stream)
+
+    # В Keitaro передаём только активные офферы с их актуальными share
     kt_offers = [
         {"offer_id": o.offer_id, "share": o.share, "state": "active"}
-        for o in payload.offers if o.is_active
+        for o in stream.offers if o.is_active
     ]
-    keitaro_service.update_stream(stream.keitaro_id, {"schema": "landings", "offers": kt_offers})
-
-    db.query(StreamOffer).filter(StreamOffer.stream_id == stream.id).delete()
-    for o in payload.offers:
-        db.add(StreamOffer(
-            stream_id=stream.id,
-            offer_id=o.offer_id,
-            share=o.share,
-            is_active=o.is_active,
-            is_pinned=o.is_pinned if o.is_active else False,
-        ))
+    keitaro_service.update_stream_offers(stream.keitaro_id, kt_offers)
 
     db.commit()
     db.refresh(stream)
