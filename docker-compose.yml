@@ -1,7 +1,6 @@
 services:
   db:
     image: postgres:18
-    container_name: my_postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -19,14 +18,12 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: my_redis
     restart: unless-stopped
     ports:
       - "6379:6379"
 
   backend:
     build: ./back
-    container_name: my_backend
     restart: unless-stopped
     command: sh -c "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
     ports:
@@ -46,7 +43,6 @@ services:
 
   frontend:
     build: ./front
-    container_name: my_frontend
     restart: unless-stopped
     ports:
       - "5173:5173"
